@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>🔐 Langage Secret — Minimal</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body{font-family:system-ui}
+    .blurred{ filter: blur(10px); }
+  </style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-black via-gray-900 to-black flex items-center justify-center p-4">
+  <div class="bg-gray-950 text-white w-full max-w-lg rounded-3xl shadow-2xl p-6 border border-gray-800">
+
+    <h1 class="text-3xl font-bold text-center mb-1">🔐 Langage Secret</h1>
+    <p class="text-center text-xs text-gray-400 mb-6">Par I.B. & C.GPT</p>
+
+    <div class="grid grid-cols-2 gap-3 mb-4">
+      <input id="key1" type="password" maxlength="3" placeholder="Clé 1" class="bg-gray-900 border border-gray-700 rounded-xl p-2 text-center">
+      <input id="key2" type="password" maxlength="3" placeholder="Clé 2" class="bg-gray-900 border border-gray-700 rounded-xl p-2 text-center">
+    </div>
+
+    <input id="pass" type="password" placeholder="Passphrase (12 caractères min)" class="bg-gray-900 border border-gray-700 rounded-xl p-2 mb-4 w-full text-center">
+
+    <div class="flex gap-3 mb-3">
+      <button id="btnSend" class="flex-1 bg-white text-black py-2 rounded-xl font-semibold">Crypter</button>
+      <button id="btnRecv" class="flex-1 bg-gray-800 text-white py-2 rounded-xl">Décrypter</button>
+    </div>
+
+    <textarea id="textInput" rows="3" class="w-full bg-gray-900 border border-gray-700 rounded-xl p-3 mb-3" placeholder="Message..."></textarea>
+
+    <button id="textAction" class="w-full bg-white text-black py-3 rounded-xl font-bold mb-3">Crypter</button>
+
+    <div class="relative mb-3">
+      <textarea id="textOutput" rows="3" readonly class="w-full bg-gray-900 border border-gray-700 rounded-xl p-3 blurred" placeholder="Résultat sécurisé"></textarea>
+      <button id="revealBtn" class="hidden absolute top-2 right-2 bg-white text-black px-3 py-1 rounded-xl text-xs font-bold">👁 Voir</button>
+    </div>
+
+    <button id="destroyBtn" class="hidden w-full bg-red-600 hover:bg-red-700 text-white py-2 rounded-xl mb-3 font-bold">💣 Détruire le message</button>
+
+    <p id="status" class="text-center text-red-400 text-sm mt-2"></p>
+
+  </div>
+
+<script>
+let mode = 'send';
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+const key1 = document.getElementById('key1');
+const key2 = document.getElementById('key2');
+const pass = document.getElementById('pass');
+const textInput = document.getElementById('textInput');
+const textOutput = document.getElementById('textOutput');
+const textAction = document.getElementById('textAction');
+const btnSend = document.getElementById('btnSend');
+const btnRecv = document.getElementById('btnRecv');
+const revealBtn = document.getElementById('revealBtn');
+const destroyBtn = document.getElementById('destroyBtn');
+const status = document.getElementById('status');
+
+btnSend.onclick = () => {
+  mode = 'send';
+  textAction.innerText = 'Crypter';
+  btnSend.className = 'flex-1 bg-white text-black py-2 rounded-xl font-semibold';
+  btnRecv.className = 'flex-1 bg-gray-800 text-white py-2 rounded-xl';
+  revealBtn.classList.add('hidden');
+  destroyBtn.classList.add('hidden');
+  textOutput.classList.remove('blurred');
+  status.innerText = '';
+}
+
+btnRecv.onclick = () => {
+  mode = 'recv';
+  textAction.innerText = 'Décrypter';
+  btnRecv.className = 'flex-1 bg-white text-black py-2 rounded-xl font-semibold';
+  btnSend.className = 'flex-1 bg-gray-800 text-white py-2 rounded-xl';
+  revealBtn.classList.add('hidden');
+  destroyBtn.classList.add('hidden');
+  textOutput.classList.add('blurred');
+  status.innerText = '';
+}
+
+function getKeyMaterial() {
+  return enc.encode(key1.value + key2.value + pass.value);
+}
+
+async function getCryptoKey() {
+  if(pass.value.length < 12) throw new Error('Passphrase trop courte');
+  const baseKey = await crypto.subtle.importKey('raw', getKeyMaterial(), 'PBKDF2', false, ['deriveKey']);
+  return await crypto.subtle.deriveKey(
+    {name:'PBKDF2', salt:enc.encode('salt'), iterations:100000, hash:'SHA-256'},
+    baseKey,
+    {name:'AES-GCM', length:256},
+    false,
+    ['encrypt','decrypt']
+  );
+}
+
+function bufToB64(buf){return btoa(String.fromCharCode(...new Uint8Array(buf)))}
+function b64ToBuf(b64){const bin=atob(b64); return Uint8Array.from(bin, c=>c.charCodeAt(0))}
+
+function burn(hash){ localStorage.setItem('burn_' + hash, 'used'); }
+function isBurned(hash){ return localStorage.getItem('burn_' + hash) === 'used'; }
+
+textAction.onclick = async () => {
+  try{
+    status.innerText = '';
+    const key = await getCryptoKey();
+
+    if(mode === 'send'){
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const crypt = await crypto.subtle.encrypt({name:'AES-GCM', iv}, key, enc.encode(textInput.value));
+      const result = bufToB64(iv) + '.' + bufToB64(crypt);
+      textOutput.value = result;
+      textOutput.classList.remove('blurred');
+      revealBtn.classList.add('hidden');
+      destroyBtn.classList.add('hidden');
+    } else {
+      const hash = textInput.value;
+      if(isBurned(hash)) throw new Error('Message déjà détruit');
+
+      const [ivB, dataB] = textInput.value.split('.');
+      const plain = await crypto.subtle.decrypt({name:'AES-GCM', iv:b64ToBuf(ivB)}, key, b64ToBuf(dataB));
+
+      textOutput.value = dec.decode(plain);
+      textOutput.classList.add('blurred');
+      revealBtn.classList.remove('hidden');
+      destroyBtn.classList.remove('hidden');
+      burn(hash);
+    }
+  }catch(e){ status.innerText = e.message; }
+}
+
+revealBtn.onclick = () => { textOutput.classList.remove('blurred'); }
+
+destroyBtn.onclick = () => {
+  textOutput.value = '';
+  textInput.value = '';
+  revealBtn.classList.add('hidden');
+  destroyBtn.classList.add('hidden');
+  status.innerText = 'Message détruit définitivement';
+}
+</script>
+</body>
+</html>
